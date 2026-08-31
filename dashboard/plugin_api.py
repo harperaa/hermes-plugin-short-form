@@ -663,25 +663,31 @@ def adlab_generate(body: AdLabBody):
                                    "let it finish first")
     n = max(1, min(50, int(body.variants or 1)))
     backend = imagegen.get_backend()
+    # No source picked? Fall back to the operator's standing portrait from
+    # $HERMES_HOME/media/ so the real person consistently fronts the ads
+    # (same convention as the YouTube thumbnail flow).
+    source_asset = (body.sourceAssetId or "").strip()
+    if not source_asset and not (body.sourceUrl or "").strip():
+        source_asset = imagegen.default_portrait_asset() or ""
 
     def job():
         if backend == "hermes":
             # the instance's model takes data URIs — no public hosting
             source_url = (body.sourceUrl or "").strip() or (
-                imagegen.asset_data_uri(body.sourceAssetId)
-                if (body.sourceAssetId or "").strip() else None)
+                imagegen.asset_data_uri(source_asset)
+                if source_asset else None)
             style_url = (body.styleUrl or "").strip() or (
                 imagegen.asset_data_uri(body.styleAssetId)
                 if (body.styleAssetId or "").strip() else None)
         else:
             source_url = (body.sourceUrl or "").strip() or (
-                kie.host_asset(body.sourceAssetId)
-                if (body.sourceAssetId or "").strip() else None)
+                kie.host_asset(source_asset)
+                if source_asset else None)
             style_url = (body.styleUrl or "").strip() or (
                 kie.host_asset(body.styleAssetId)
                 if (body.styleAssetId or "").strip() else None)
         refs = [u for u in [style_url] if u]
-        has_portrait = bool((body.sourceAssetId or "").strip()
+        has_portrait = bool(source_asset
                             or (body.sourceUrl or "").strip())
         plan = analysis.build_ad_prompt(body.brief, body.adContext or "",
                                         variants=n,

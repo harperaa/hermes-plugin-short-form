@@ -1067,3 +1067,20 @@ def test_achievements_progress_tracks_real_state(home, monkeypatch):
     store.update_creation(cid, status="ready", result_url="https://x/y.png")
     out = mod.achievements_progress()
     assert out["complete"] is True
+
+
+def test_default_portrait_asset(tmp_path, monkeypatch):
+    import imagegen
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    # no media dir -> no default portrait
+    assert imagegen.default_portrait_asset() is None
+    media = tmp_path / "media"
+    media.mkdir()
+    (media / "portrait-black-shirt.jpg").write_bytes(b"jpegbytes")
+    aid = imagegen.default_portrait_asset()
+    assert aid == "media-portrait.jpg"
+    import store
+    assert (store.assets_dir() / aid).read_bytes() == b"jpegbytes"
+    # preference order: black-shirt wins over source-portrait
+    (media / "source-portrait.png").write_bytes(b"png")
+    assert imagegen.default_portrait_asset() == "media-portrait.jpg"

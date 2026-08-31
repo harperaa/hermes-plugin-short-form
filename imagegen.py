@@ -124,6 +124,37 @@ def set_backend(backend: str) -> None:
         store.kv_set("imageBackend", backend)
 
 
+_PORTRAIT_CANDIDATES = ("portrait-black-shirt.jpg", "source-portrait.png",
+                        "source-portrait.jpg")
+
+
+def default_portrait_asset() -> str | None:
+    """The operator's standing portrait ($HERMES_HOME/media/) imported into
+    the asset store under a stable id. The Ads Lab uses it as the DEFAULT
+    source image whenever the user doesn't pick one, so the real person
+    consistently appears in ad creatives — same convention the YouTube
+    thumbnail flow follows. Returns None when no portrait exists."""
+    import os
+    from pathlib import Path
+    home = Path(os.environ.get("HERMES_HOME",
+                               str(Path.home() / ".hermes")))
+    for name in _PORTRAIT_CANDIDATES:
+        src = home / "media" / name
+        if not src.exists():
+            continue
+        asset_id = "media-portrait" + src.suffix.lower()
+        dst = store.assets_dir() / asset_id
+        try:
+            if not dst.exists() \
+                    or dst.stat().st_mtime < src.stat().st_mtime:
+                store.assets_dir().mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(src.read_bytes())
+        except OSError:
+            return None
+        return asset_id
+    return None
+
+
 def asset_data_uri(asset_id: str) -> str:
     """Local asset -> data URI (image backends accept these; no hosting)."""
     path = store.assets_dir() / asset_id
