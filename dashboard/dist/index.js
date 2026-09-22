@@ -1196,6 +1196,20 @@
             marginLeft: 8 } },
           "a long run means it keeps paying — those are the ones to study" +
           " · low-impression ads sink to the bottom")),
+      // "Active" is only as fresh as the last Sync: say when that was, and
+      // nudge when it is stale enough that creatives start expiring.
+      (function () {
+        var at = sync.finishedAt ? sync.finishedAt * 1000 : null;
+        if (!at || !(st.ads || []).length) return null;
+        var days = (Date.now() - at) / 86400000;
+        var when = days < 1 ? "today"
+          : Math.round(days) + " day" + (Math.round(days) === 1 ? "" : "s") + " ago";
+        var ended = (sync.summary || {}).ended;
+        return h("div", { className: "sl-note", style: { margin: "-6px 0 10px" } },
+          "Status as of the last Sync (" + when + ")" +
+          (ended ? " · " + ended + " ad" + (ended === 1 ? "" : "s") + " marked ended" : "") +
+          (days > 7 ? " — older than a week: creatives expire and ads end in the meantime; Sync to refresh." : ""));
+      })(),
       (st.adPages || []).length > 1
         ? h("div", { className: "sl-filterbar" },
             (st.adPages || []).map(function (p) {
