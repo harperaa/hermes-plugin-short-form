@@ -1001,6 +1001,8 @@
     var moreMap = moreSt[0], setMoreMap = moreSt[1];
     var playSt = useState({});        // archive_id -> video playing
     var playMap = playSt[0], setPlayMap = playSt[1];
+    var brokenSt = useState({});       // archiveId -> creative image failed to load
+    var brokenMap = brokenSt[0], setBrokenMap = brokenSt[1];
     function toggleMap(setter, id) {
       setter(function (prev) {
         var next = Object.assign({}, prev);
@@ -1246,7 +1248,11 @@
           return h("div", { key: a.archive_id, className: "sl-adcard" },
             h("div", { className: "sl-adcard-top" },
               h("span", { className: "sl-chip " +
-                  (a.active ? "sl-active" : "sl-ended") },
+                  (a.active ? "sl-active" : "sl-ended"),
+                  title: a.active ? "Listed as active in the Ad Library at the last sync"
+                    : a.ended_reason === "not listed"
+                      ? "Dropped out of the page's active ads at the last sync"
+                      : "The Ad Library reports this ad stopped" },
                 a.active ? "● Active" : "ended"),
               cr.impressions && cr.impressions.indexOf("<") !== -1
                 ? h("span", { className: "sl-lowimp",
@@ -1324,10 +1330,25 @@
                           toggleMap(setPlayMap, a.archive_id);
                         } })
                     : h(React.Fragment, null,
-                        cr.image
+                        cr.image && !brokenMap[a.archive_id]
                           ? h("img", { src: cr.image, alt: "",
-                              loading: "lazy" })
-                          : null,
+                              loading: "lazy",
+                              onError: function () {
+                                // an expired creative URL is the usual sign the
+                                // ad has ended; never show a broken image
+                                setBrokenMap(function (m) {
+                                  var n = Object.assign({}, m);
+                                  n[a.archive_id] = true; return n;
+                                });
+                              } })
+                          : cr.image
+                            ? h("div", { className: "sl-adcard-gone" },
+                                "creative no longer available",
+                                a.active
+                                  ? h("div", { className: "sl-note" },
+                                      "usually means the ad has ended — Sync to refresh")
+                                  : null)
+                            : null,
                         cr.videoUrl
                           ? h("button", { className: "sl-play",
                               title: "Play the ad video",

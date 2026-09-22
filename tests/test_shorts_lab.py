@@ -1084,3 +1084,72 @@ def test_default_portrait_asset(tmp_path, monkeypatch):
     # preference order: black-shirt wins over source-portrait
     (media / "source-portrait.png").write_bytes(b"png")
     assert imagegen.default_portrait_asset() == "media-portrait.jpg"
+
+
+def test_meta_ads_sync_ends_ads_that_stop_being_listed(home, monkeypatch):
+    """An ad the Ad Library stops returning as ACTIVE must not stay 'active'
+    forever (its creative expires and the card shows a broken image)."""
+    monkeypatch.setenv("META_ACCESS_TOKEN", "tok")
+    state = {"active": ["a1", "a2"], "inactive": {}}
+
+    def fake_get(url, params=None, retries=3):
+        status = (params or {}).get("ad_active_status")
+        if status == "INACTIVE":
+            return {"data": [{"id": aid, "ad_delivery_stop_time": stop}
+                             for aid, stop in state["inactive"].items()]}
+        return {"data": [
+            {"id": aid, "page_id": "77", "page_name": "Acme",
+             "ad_snapshot_url": f"https://fb.com/{aid}",
+             "ad_delivery_start_time": "2026-01-01",
+             "ad_delivery_stop_time": None, "publisher_platforms": ["facebook"]}
+            for aid in state["active"]]}
+
+    monkeypatch.setattr(meta_ads, "_get", fake_get)
+    meta_ads.pull_page_ads("77")
+    assert {a["archive_id"]: a["active"] for a in store.list_ads()} == {"a1": 1, "a2": 1}
+
+    # a1 stops: the library reports it under INACTIVE with a stop date
+    state["active"] = ["a2"]
+    state["inactive"] = {"a1": "2026-03-15"}
+    meta_ads.pull_page_ads("77")
+    by_id = {a["archive_id"]: a for a in store.list_ads()}
+    assert by_id["a1"]["active"] == 0 and by_id["a1"]["ended_reason"] == "ad library"
+    assert by_id["a1"]["stopped"] == meta_ads._parse_day("2026-03-15")
+    assert by_id["a1"]["daysRunning"] == 73        # frozen at the real stop date
+    assert by_id["a2"]["active"] == 1
+
+    # a2 silently drops out of a COMPLETE active pull → ended, stop = now
+    state["active"], state["inactive"] = [], {}
+    meta_ads.pull_page_ads("77")
+    a2 = {a["archive_id"]: a for a in store.list_ads()}["a2"]
+    assert a2["active"] == 0 and a2["ended_reason"] == "not listed" and a2["stopped"]
+    assert meta_ads._LAST_ENDED["77"] == 1
+
+
+def test_meta_ads_truncated_pull_does_not_end_unseen_ads(home, monkeypatch):
+    monkeypatch.setenv("META_ACCESS_TOKEN", "tok")
+
+    def fake_get(url, params=None, retries=3):
+        if (params or {}).get("ad_active_status") == "INACTIVE":
+            return {"data": []}
+        page = [{"id": f"x{i}", "page_id": "9", "page_name": "Big",
+                 "ad_snapshot_url": "", "ad_delivery_start_time": "2026-01-01",
+                 "ad_delivery_stop_time": None, "publisher_platforms": []}
+                for i in range(3)]
+        return {"data": page, "paging": {"next": "https://next"}}
+
+    monkeypatch.setattr(meta_ads, "_get", fake_get)
+    store.upsert_ad("older", "9", "Big", "", 1.0, None, True, [])
+    meta_ads.pull_page_ads("9", limit=3)          # truncated: more pages exist
+    assert {a["archive_id"]: a["active"] for a in store.list_ads()}["older"] == 1
+
+
+def test_store_mark_missing_ads_ended_scopes_to_page(home):
+    store.upsert_ad("p1a", "1", "P1", "", 1.0, None, True, [])
+    store.upsert_ad("p1b", "1", "P1", "", 1.0, None, True, [])
+    store.upsert_ad("p2a", "2", "P2", "", 1.0, None, True, [])
+    assert store.mark_missing_ads_ended("1", {"p1b"}, at=100.0) == 1
+    rows = {a["archive_id"]: a for a in store.list_ads()}
+    assert rows["p1a"]["active"] == 0 and rows["p1a"]["stopped"] == 100.0
+    assert rows["p1b"]["active"] == 1 and rows["p2a"]["active"] == 1
+    assert store.mark_missing_ads_ended("1", {"p1b"}) == 0     # idempotent

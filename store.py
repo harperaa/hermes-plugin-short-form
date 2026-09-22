@@ -102,6 +102,14 @@ def connect() -> sqlite3.Connection:
                      "NOT NULL DEFAULT '{}'")
     except sqlite3.OperationalError:
         pass          # column already exists
+    # migration: why an ad is marked ended ('' while active; 'ad library'
+    # when the library reported a stop date; 'not listed' when it silently
+    # dropped out of the page's active set)
+    try:
+        conn.execute("ALTER TABLE ads ADD COLUMN ended_reason TEXT "
+                     "NOT NULL DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
     return conn
 
 
@@ -273,6 +281,50 @@ def upsert_ad(archive_id: str, page_id: str, page_name: str,
                  json.dumps(platforms or []),
                  json.dumps(creative or {})[:20_000], time.time()))
         return row is None
+    finally:
+        conn.close()
+
+
+def mark_missing_ads_ended(page_id: str, seen_ids, at: Optional[float] = None,
+                          reason: str = "not listed") -> int:
+    """A complete pull of a page's ACTIVE ads is the only signal the Ad
+    Library gives for an ad that stopped: it simply stops being returned.
+    Flip every still-'active' row of this page that is not in ``seen_ids``
+    to ended (stop date = now unless already known). Returns the count."""
+    ids = [str(i) for i in seen_ids]
+    conn = connect()
+    try:
+        marks = ",".join("?" for _ in ids)
+        sql = ("UPDATE ads SET active=0, stopped=COALESCE(stopped, ?),"
+               " ended_reason=? WHERE page_id=? AND active=1")
+        params: list = [at or time.time(), reason, str(page_id)]
+        if ids:
+            sql += f" AND archive_id NOT IN ({marks})"
+            params.extend(ids)
+        with conn:
+            cur = conn.execute(sql, params)
+        return cur.rowcount or 0
+    finally:
+        conn.close()
+
+
+def mark_ads_ended(stops: dict, reason: str = "ad library") -> int:
+    """``stops``: archive_id -> stop epoch (or None). Marks those ads ended
+    with the reported stop date; rows already ended keep their date."""
+    if not stops:
+        return 0
+    conn = connect()
+    try:
+        n = 0
+        with conn:
+            for aid, stop in stops.items():
+                cur = conn.execute(
+                    "UPDATE ads SET active=0, stopped=COALESCE(?, stopped, ?),"
+                    " ended_reason=CASE WHEN ended_reason='' THEN ? ELSE"
+                    " ended_reason END WHERE archive_id=? AND active=1",
+                    (stop, time.time(), reason, str(aid)))
+                n += cur.rowcount or 0
+        return n
     finally:
         conn.close()
 

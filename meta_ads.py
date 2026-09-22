@@ -162,6 +162,7 @@ def pull_page_ads(page_id: str, countries: str = "US", days: int = 365,
     url = f"{BASE_URL}/ads_archive"
     all_ads: list[dict] = []
     seen: set[str] = set()
+    truncated = False      # more active ads exist beyond ``limit``
     while True:
         data = _get(url, params)
         if "error" in data:
@@ -172,7 +173,10 @@ def pull_page_ads(page_id: str, countries: str = "US", days: int = 365,
                 seen.add(ad["id"])
                 all_ads.append(ad)
         next_url = (data.get("paging") or {}).get("next")
-        if not next_url or len(all_ads) >= limit:
+        if not next_url:
+            break
+        if len(all_ads) >= limit:
+            truncated = True
             break
         url, params = next_url, None
 
@@ -190,19 +194,57 @@ def pull_page_ads(page_id: str, countries: str = "US", days: int = 365,
         new += 1 if created else 0
     if page_name:
         store.add_ad_page(str(page_id), page_name)
+    # Ads that stopped are never returned by an ACTIVE query again, so a
+    # row would stay "active" forever (with an expired creative). Ask the
+    # library for the page's INACTIVE ads to record real stop dates, then —
+    # when this pull was the complete active set — end anything else that
+    # silently dropped out of it.
+    _reconcile_ended_graph(token, page_id, countries, date_min, date_max,
+                           seen, complete=not truncated)
     return all_ads[:limit], new
+
+
+def _reconcile_ended_graph(token: str, page_id: str, countries: str,
+                           date_min: str, date_max: str, seen: set,
+                           complete: bool) -> int:
+    ended = 0
+    try:
+        data = _get(f"{BASE_URL}/ads_archive", {
+            "access_token": token, "search_page_ids": str(page_id),
+            "ad_reached_countries": countries,
+            "ad_delivery_date_min": date_min,
+            "ad_delivery_date_max": date_max,
+            "ad_active_status": "INACTIVE",
+            "fields": "id,ad_delivery_stop_time", "limit": 100})
+        # an ad the ACTIVE pull just returned is active whatever the
+        # INACTIVE listing says (the two can overlap on a date boundary)
+        stops = {ad["id"]: _parse_day(ad.get("ad_delivery_stop_time"))
+                 for ad in data.get("data", [])
+                 if ad.get("id") and ad["id"] not in seen}
+        ended += store.mark_ads_ended(stops)
+    except Exception:  # noqa: BLE001 — best effort; the active pull already succeeded
+        pass
+    if complete:
+        ended += store.mark_missing_ads_ended(str(page_id), seen)
+    _LAST_ENDED[str(page_id)] = ended
+    return ended
+
+
+_LAST_ENDED: dict[str, int] = {}
 
 
 def sync_all_pages(countries: str = "US") -> dict:
     """Refresh ads for every monitored page via the selected backend."""
     pages = store.list_ad_pages()
-    summary = {"pages": len(pages), "ads": 0, "new": 0, "errors": [],
-               "source": get_ads_source()}
+    summary = {"pages": len(pages), "ads": 0, "new": 0, "ended": 0,
+               "errors": [], "source": get_ads_source()}
     for p in pages:
         try:
+            _LAST_ENDED.pop(str(p["page_id"]), None)
             ads, new = pull_page_ads_any(p["page_id"])
             summary["ads"] += len(ads)
             summary["new"] += new
+            summary["ended"] += _LAST_ENDED.get(str(p["page_id"]), 0)
         except Exception as exc:  # noqa: BLE001
             summary["errors"].append(f"{p.get('name') or p['page_id']}: "
                                      f"{str(exc)[:150]}")
@@ -414,6 +456,7 @@ def apify_pull_page_ads(page_id: str, limit: int = 50) -> tuple[list, int]:
 
     new = 0
     page_name = ""
+    seen_ids: set[str] = set()
     for it in items[:limit]:
         aid = str(it.get("adArchiveID") or it.get("adArchiveId")
                   or it.get("ad_archive_id") or "")
@@ -435,8 +478,16 @@ def apify_pull_page_ads(page_id: str, limit: int = 50) -> tuple[list, int]:
             it.get("publisherPlatform") or it.get("publisherPlatforms") or [],
             creative=_extract_creative(it))
         new += 1 if created else 0
+        seen_ids.add(aid)
     if page_name:
         store.add_ad_page(str(page_id), page_name)
+    # The actor only lists the page's ACTIVE ads: when this pull was the
+    # complete set (fewer results than the limit), anything still marked
+    # active that it did not return has stopped running.
+    if len(items) < limit:
+        _LAST_ENDED[str(page_id)] = store.mark_missing_ads_ended(str(page_id), seen_ids)
+    else:
+        _LAST_ENDED[str(page_id)] = 0
     return items[:limit], new
 
 
