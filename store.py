@@ -4,7 +4,7 @@ Two databases:
 
 1. Our own sqlite at <HERMES_HOME>/plugins-data/shorts-lab/data.db — shorts,
    Meta ad pages/ads, creations, and cached analyses.
-2. The YouTube Insights db at plugins-data/youtube-insights/data.db, where
+2. The YouTube Insights db at plugins-data/long-form/data.db, where
    the COMPETITOR CHANNEL LIST lives. Shorts Lab reads and writes that same
    ``channels`` table (identical DDL + normalization), so adding or removing
    a competitor on either page reflects on both — one source of truth, no
@@ -118,13 +118,13 @@ def connect() -> sqlite3.Connection:
 # ---------------------------------------------------------------------------
 
 def yti_db_path() -> Path:
-    d = _home() / "plugins-data" / "youtube-insights"
+    d = _home() / "plugins-data" / "long-form"
     d.mkdir(parents=True, exist_ok=True)
     return d / "data.db"
 
 
 def normalize_handle(handle: str) -> str:
-    # identical to youtube-insights' yti_store.normalize_handle
+    # identical to long-form' yti_store.normalize_handle
     h = (handle or "").strip()
     return h if h.startswith("@") else f"@{h}" if h else ""
 
@@ -132,7 +132,7 @@ def normalize_handle(handle: str) -> str:
 def _yti_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(yti_db_path())
     conn.row_factory = sqlite3.Row
-    # same DDL youtube-insights uses, so whichever plugin runs first wins
+    # same DDL long-form uses, so whichever plugin runs first wins
     conn.execute("CREATE TABLE IF NOT EXISTS channels ("
                  "handle TEXT PRIMARY KEY, added_at TEXT NOT NULL)")
     return conn

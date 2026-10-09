@@ -50,7 +50,7 @@ def test_channel_bridge_shares_yti_db(home):
     assert store.list_channels() == ["@somecreator", "@another"]
 
     # the rows live in the YouTube Insights database — same source of truth
-    yti_db = home / "plugins-data" / "youtube-insights" / "data.db"
+    yti_db = home / "plugins-data" / "long-form" / "data.db"
     assert yti_db.exists()
     conn = sqlite3.connect(yti_db)
     rows = [r[0] for r in
@@ -58,7 +58,7 @@ def test_channel_bridge_shares_yti_db(home):
     conn.close()
     assert rows == ["@somecreator", "@another"]
 
-    # and edits made by youtube-insights show up here
+    # and edits made by long-form show up here
     conn = sqlite3.connect(yti_db)
     conn.execute("INSERT OR IGNORE INTO channels(handle, added_at) "
                  "VALUES ('@fromyti', '2026-01-01T00:00:00')")

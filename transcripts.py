@@ -1,8 +1,8 @@
 """transcriptapi.com client — Shorts edition.
 
-Same API youtube-insights uses (channel/latest + transcript endpoints, Bearer
+Same API long-form uses (channel/latest + transcript endpoints, Bearer
 TRANSCRIPT_API_KEY, curl UA for Cloudflare), but the filter is INVERTED:
-youtube-insights skips Shorts; Shorts Lab keeps ONLY them — a "/shorts/"
+long-form skips Shorts; Shorts Lab keeps ONLY them — a "/shorts/"
 link, or a transcript running under 120 seconds.
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ def _get_key() -> str:
 
 def _http_get(url: str, headers: dict[str, str]) -> tuple[int, dict[str, Any]]:
     # transcriptapi.com sits behind Cloudflare, which rejects Python-urllib's
-    # default signature; a curl-style UA passes (same as youtube-insights).
+    # default signature; a curl-style UA passes (same as long-form).
     req = urllib.request.Request(url, headers={"User-Agent": "curl/8.4.0",
                                                **headers})
     try:
