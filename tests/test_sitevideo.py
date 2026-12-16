@@ -150,3 +150,31 @@ def test_template_ships_complete(tmp_home):
         assert (t / rel).exists(), rel
     pkg = json.loads((t / "package.json").read_text())
     assert "remotion" in pkg["dependencies"]
+
+
+def test_kanban_facade_resolves_names_across_the_upstream_split(monkeypatch):
+    """connect_closing / dispatch_once left kanban_db upstream; the facade
+    finds each name in whichever module the installed Hermes keeps it."""
+    import types
+    core = types.ModuleType("hermes_cli.kanban_db")
+    core.get_task = lambda conn, tid: ("task", tid)
+    conn_mod = types.ModuleType("hermes_cli.kanban_db_connect")
+    conn_mod.connect_closing = lambda: "conn"
+    disp = types.ModuleType("hermes_cli.kanban_db_dispatch")
+    disp.dispatch_once = lambda conn, **kw: "dispatched"
+    pkg = types.ModuleType("hermes_cli")
+    pkg.__path__ = []
+    pkg.kanban_db = core
+    for name, mod in (("hermes_cli", pkg), ("hermes_cli.kanban_db", core),
+                      ("hermes_cli.kanban_db_connect", conn_mod),
+                      ("hermes_cli.kanban_db_dispatch", disp)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    for gone in ("hermes_cli.kanban_db_workspace", "hermes_cli.kanban_db_notify"):
+        monkeypatch.setitem(sys.modules, gone, None)
+
+    kb = sitevideo._kanban()
+    assert kb.get_task(None, "t1") == ("task", "t1")
+    assert kb.connect_closing() == "conn"
+    assert kb.dispatch_once(None) == "dispatched"
+    with pytest.raises(AttributeError):
+        kb.no_such_function

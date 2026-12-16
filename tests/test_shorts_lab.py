@@ -1153,3 +1153,72 @@ def test_store_mark_missing_ads_ended_scopes_to_page(home):
     assert rows["p1a"]["active"] == 0 and rows["p1a"]["stopped"] == 100.0
     assert rows["p1b"]["active"] == 1 and rows["p2a"]["active"] == 1
     assert store.mark_missing_ads_ended("1", {"p1b"}) == 0     # idempotent
+
+
+# ---------------------------------------------------------------------------
+# /blob — JSON twin of the binary routes (Desktop/Webapp front-end)
+# ---------------------------------------------------------------------------
+
+def _load_api(name):
+    import importlib.util as _iu
+    spec = _iu.spec_from_file_location(
+        name, ROOT / "dashboard" / "plugin_api.py")
+    mod = _iu.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_blob_serves_asset_as_base64(home):
+    import base64 as _b64
+    pytest.importorskip("fastapi")
+    mod = _load_api("sl_api_blob_asset")
+    d = mod.store.assets_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    payload = b"\x89PNG\r\n\x1a\n" + b"x" * 40
+    (d / "pic one.png").write_bytes(payload)
+
+    out = mod.blob_get("/asset/pic%20one.png")
+    assert out["contentType"] == "image/png"
+    assert out["filename"] == "pic one.png"
+    assert out["bytes"] == len(payload)
+    assert _b64.b64decode(out["dataBase64"]) == payload
+
+
+def test_blob_keeps_route_guards(home):
+    pytest.importorskip("fastapi")
+    mod = _load_api("sl_api_blob_guard")
+    with pytest.raises(mod.HTTPException) as e1:
+        mod.blob_get("/asset/missing.png")
+    assert e1.value.status_code == 404
+    for bad in ("/state", "/asset/../../etc/passwd", "", "/connect"):
+        with pytest.raises(mod.HTTPException) as e2:
+            mod.blob_get(bad)
+        assert e2.value.status_code in (400, 404)
+    with pytest.raises(mod.HTTPException) as e3:
+        mod.blob_get("/reference/..%2F..%2Fsecret.png")
+    assert e3.value.status_code in (400, 404)
+
+
+def test_blob_zip_carries_download_name(home, monkeypatch):
+    import base64 as _b64
+    import io
+    import zipfile
+    pytest.importorskip("fastapi")
+    mod = _load_api("sl_api_blob_zip")
+    cid = mod.store.create_creation(
+        "image-ad", "Launch — Ad", "b", "c", status="ready",
+        source={"images": ["https://x/a.png", "https://x/b.png"]})
+    mod.store.update_creation(cid, status="ready",
+                              result_url="https://x/a.png")
+    monkeypatch.setattr(mod, "_creation_image_bytes", lambda u: b"IMG" + u.encode())
+
+    out = mod.blob_get(f"/creation/{cid}/zip")
+    assert out["contentType"] == "application/zip"
+    assert out["filename"].endswith(".zip") and "Launch" in out["filename"]
+    names = zipfile.ZipFile(io.BytesIO(_b64.b64decode(out["dataBase64"]))).namelist()
+    assert len(names) == 2
+
+    one = mod.blob_get(f"/creation/{cid}/image/1")
+    assert _b64.b64decode(one["dataBase64"]) == b"IMGhttps://x/b.png"
+    assert one["contentType"].startswith("image/")

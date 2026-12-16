@@ -30,7 +30,9 @@ transcripts.py     transcriptapi.com client — Shorts-only filter (inverse of y
 meta_ads.py        Meta Ad Library search / monitor / longest-running pulls
 kie.py             KIE.ai jobs client (createTask/recordInfo) + asset hosting
 analysis.py        winning-pattern analysis, derivative scripts, ad style prompts
-dashboard/         the /shortform page (React via the hermes plugin SDK)
+dashboard/         the /shortform page for the legacy web dashboard, and the backend API
+desktop/           the same page for Hermes Desktop and the gateway Webapp
+                   (plugin.js; enable it under Hermes Market → Plugins)
 tests/             pytest suite
 ```
 

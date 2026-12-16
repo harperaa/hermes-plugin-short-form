@@ -1291,6 +1291,70 @@ def creation_zip_download(cid: int):
                     headers={"Content-Disposition": _disposition(name)})
 
 
+# ---------------------------------------------------------------------------
+# JSON twin of the binary GET routes. The Desktop/Webapp front-end reaches
+# this backend through the plugin SDK's REST door, which carries JSON only,
+# so files travel as base64 instead of a raw response body.
+# ---------------------------------------------------------------------------
+
+def _blob_route(rel: str):
+    """Run the binary route that ``rel`` names (a plugin-relative path such
+    as ``/creation/7/zip``) and return its response object."""
+    import re
+    from urllib.parse import unquote
+    rel = "/" + rel.strip().split("?", 1)[0].lstrip("/")
+    m = re.fullmatch(r"/sitevideo/file/([^/]+)/([^/]+)", rel)
+    if m:
+        return get_sitevideo_file(unquote(m.group(1)), unquote(m.group(2)))
+    m = re.fullmatch(r"/asset/([^/]+)", rel)
+    if m:
+        return asset_get(unquote(m.group(1)))
+    m = re.fullmatch(r"/reference/(.+)", rel)
+    if m:
+        return reference_get(unquote(m.group(1)))
+    m = re.fullmatch(r"/creation/(\d+)/image/(\d+)", rel)
+    if m:
+        return creation_image_download(int(m.group(1)), int(m.group(2)))
+    m = re.fullmatch(r"/creation/(\d+)/zip", rel)
+    if m:
+        return creation_zip_download(int(m.group(1)))
+    raise HTTPException(status_code=404, detail="no such file route")
+
+
+def _disposition_name(header: str) -> str:
+    import re
+    from urllib.parse import unquote
+    m = re.search(r"filename\*=UTF-8''([^;]+)", header or "")
+    if m:
+        return unquote(m.group(1).strip())
+    m = re.search(r'filename="([^"]+)"', header or "")
+    return m.group(1) if m else ""
+
+
+@router.get("/blob")
+def blob_get(path: str = ""):
+    """``{filename, contentType, dataBase64}`` for one of the binary GET
+    routes: /asset/…, /reference/…, /creation/N/image/I, /creation/N/zip,
+    /sitevideo/file/PROJECT/NAME. Same checks and errors as the route itself."""
+    resp = _blob_route(path or "")
+    file_path = getattr(resp, "path", None)
+    if file_path:  # FileResponse
+        fp = Path(str(file_path))
+        data = fp.read_bytes()
+        name = getattr(resp, "filename", None) or fp.name
+    elif isinstance(getattr(resp, "body", None), (bytes, bytearray)):
+        data = bytes(resp.body)
+        name = _disposition_name(resp.headers.get("content-disposition", ""))
+    else:
+        raise HTTPException(status_code=500, detail="route returned no file")
+    media = getattr(resp, "media_type", None) or "application/octet-stream"
+    if media == "application/octet-stream" and name:
+        import mimetypes as _mt
+        media = _mt.guess_type(name)[0] or media
+    return {"filename": name, "contentType": media, "bytes": len(data),
+            "dataBase64": base64.b64encode(data).decode("ascii")}
+
+
 class CreationBody(BaseModel):
     id: int = 0
 

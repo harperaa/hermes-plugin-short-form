@@ -92,12 +92,39 @@ def _slug(url: str) -> str:
 # Kanban plumbing (same contract as the suite's other worker flows)
 # ---------------------------------------------------------------------------
 
+class _KanbanFacade:
+    """The kanban kernel under one name.
+
+    Upstream split ``hermes_cli.kanban_db`` into modules (Sep-Oct 2026):
+    ``connect_closing`` moved to ``kanban_db_connect`` and ``dispatch_once``
+    to ``kanban_db_dispatch``, and neither is re-exported. Each name is
+    resolved from wherever the installed Hermes keeps it, so this works on
+    either shape."""
+
+    _MODULES = ("kanban_db", "kanban_db_connect", "kanban_db_dispatch",
+                "kanban_db_workspace", "kanban_db_notify")
+
+    def __getattr__(self, name):
+        import importlib
+        for mod in self._MODULES:
+            try:
+                m = importlib.import_module("hermes_cli." + mod)
+            except ImportError:
+                continue
+            if hasattr(m, name):
+                value = getattr(m, name)
+                object.__setattr__(self, name, value)
+                return value
+        raise AttributeError(
+            "hermes_cli kanban kernel has no %r" % (name,))
+
+
 def _kanban():
     try:
-        from hermes_cli import kanban_db
-        return kanban_db
+        from hermes_cli import kanban_db  # noqa: F401 - presence check
     except ImportError:
         return None
+    return _KanbanFacade()
 
 
 def _task_open(kb, conn_kb, task_id: str) -> bool:
